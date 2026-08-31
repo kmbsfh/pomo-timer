@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f6fa8">
+<title>1級管工事 音声学習</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f6fa8'/%3E%3Cpath d='M13 10v12M13 10h6a3 3 0 0 1 0 6h-6' stroke='%23fff' stroke-width='2.6' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='23.5' cy='22' r='2.6' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <h1>1級管工事 <span>音声学習</span></h1>
+  <button id="btn-settings" class="icon-btn" type="button" aria-label="設定を開く">設定</button>
+</header>
+
+<!-- ══ 一覧 ══ -->
+<main id="view-list">
+  <div class="filters">
+    <label>分野
+      <select id="f-category"><option value="">すべて</option></select>
+    </label>
+    <label>状態
+      <select id="f-status">
+        <option value="">すべて</option>
+        <option value="unseen">未学習</option>
+        <option value="wrong">間違えた問題</option>
+        <option value="correct">正解した問題</option>
+      </select>
+    </label>
+  </div>
+
+  <div class="summary">
+    <span id="summary-text">読み込み中…</span>
+    <button id="btn-reset" class="link-btn" type="button">記録を消去</button>
+  </div>
+
+  <div class="handsfree">
+    <button id="btn-playall" class="primary-btn wide" type="button">
+      この一覧を続けて読み上げる
+    </button>
+    <p class="hint">画面を見なくても、問題 → 選択肢 → 間 → 正解 → 解説 の順に流れます。</p>
+  </div>
+
+  <ul id="qlist" class="qlist"></ul>
+  <p id="empty" class="empty" hidden>条件に合う問題がありません。</p>
+
+  <button id="btn-add" class="secondary-btn wide add-btn" type="button">＋ 問題を追加する</button>
+</main>
+
+<!-- ══ 問題 ══ -->
+<main id="view-detail" hidden>
+  <div class="detail-head">
+    <button id="btn-back" class="link-btn" type="button">← 一覧へ</button>
+    <span id="q-meta" class="meta"></span>
+    <button id="btn-edit" class="link-btn" type="button">編集</button>
+  </div>
+
+  <article class="card">
+    <p id="q-text" class="q-text seg"></p>
+    <ol id="q-choices" class="choices"></ol>
+  </article>
+
+  <section id="q-answer" class="card answer" hidden>
+    <p class="answer-line">正解 <strong id="a-num"></strong></p>
+    <p id="a-choice" class="a-choice"></p>
+    <p id="a-exp" class="seg exp"></p>
+  </section>
+
+  <div class="controls">
+    <button id="btn-speak" class="primary-btn" type="button">▶ 読み上げ</button>
+    <button id="btn-pause" class="ghost-btn" type="button" disabled>一時停止</button>
+    <button id="btn-stop"  class="ghost-btn" type="button" disabled>停止</button>
+  </div>
+
+  <div class="controls">
+    <button id="btn-reveal" class="secondary-btn wide" type="button">解答を見る</button>
+  </div>
+
+  <div id="grade" class="controls" hidden>
+    <button class="grade-btn ok" data-grade="correct" type="button">○ 正解した</button>
+    <button class="grade-btn ng" data-grade="wrong"   type="button">× 間違えた</button>
+  </div>
+
+  <div class="controls navrow">
+    <button id="btn-prev" class="ghost-btn" type="button">← 前の問題</button>
+    <button id="btn-next" class="ghost-btn" type="button">次の問題 →</button>
+  </div>
+</main>
+
+<!-- ══ 問題の追加・編集 ══ -->
+<main id="view-edit" hidden>
+  <div class="detail-head">
+    <button id="btn-edit-cancel" class="link-btn" type="button">← 戻る</button>
+    <span id="edit-title" class="meta"></span>
+  </div>
+
+  <form id="edit-form" class="card" novalidate>
+    <label class="field">分野
+      <input id="e-category" list="cat-list" maxlength="30" placeholder="例: 空調設備">
+      <datalist id="cat-list"></datalist>
+    </label>
+
+    <label class="field">問題文
+      <textarea id="e-question" rows="3" placeholder="〜に関する記述のうち、適当でないものはどれか。"></textarea>
+    </label>
+
+    <fieldset class="field">
+      <legend>選択肢と正解</legend>
+      <p class="hint">左の丸を押して、正解の選択肢を選んでください。</p>
+      <div class="choice-row">
+        <label class="pick"><input type="radio" name="e-answer" value="1"><span>1</span></label>
+        <textarea id="e-c1" rows="2"></textarea>
+      </div>
+      <div class="choice-row">
+        <label class="pick"><input type="radio" name="e-answer" value="2"><span>2</span></label>
+        <textarea id="e-c2" rows="2"></textarea>
+      </div>
+      <div class="choice-row">
+        <label class="pick"><input type="radio" name="e-answer" value="3"><span>3</span></label>
+        <textarea id="e-c3" rows="2"></textarea>
+      </div>
+      <div class="choice-row">
+        <label class="pick"><input type="radio" name="e-answer" value="4"><span>4</span></label>
+        <textarea id="e-c4" rows="2"></textarea>
+      </div>
+    </fieldset>
+
+    <label class="field">解説（任意）
+      <textarea id="e-explanation" rows="3"></textarea>
+    </label>
+
+    <p id="edit-error" class="warn" hidden></p>
+
+    <div class="controls">
+      <button type="submit" class="primary-btn">保存する</button>
+      <button type="button" id="btn-edit-speak" class="ghost-btn">読みを試す</button>
+    </div>
+    <div class="controls">
+      <button type="button" id="btn-edit-delete" class="ghost-btn wide danger">この問題を削除</button>
+    </div>
+    <p id="edit-note" class="hint"></p>
+  </form>
+</main>
+
+<!-- ══ 設定 ══ -->
+<div id="settings-backdrop" class="backdrop" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="設定">
+    <div class="sheet-head">
+      <h2>設定</h2>
+      <button id="btn-close-settings" class="icon-btn" type="button" aria-label="閉じる">閉じる</button>
+    </div>
+
+    <label class="field">音声
+      <select id="s-voice"></select>
+    </label>
+    <p id="voice-warn" class="warn" hidden>
+      この端末に日本語の音声が見つかりません。端末の設定で日本語の音声データを追加してください。
+    </p>
+
+    <label class="field">読み上げ速度 <output id="s-rate-out">1.0</output> 倍
+      <input id="s-rate" type="range" min="0.5" max="2" step="0.1" value="1">
+    </label>
+
+    <fieldset class="field">
+      <legend>読み上げる範囲</legend>
+      <label class="check"><input type="checkbox" id="s-q" checked> 問題文</label>
+      <label class="check"><input type="checkbox" id="s-c" checked> 選択肢</label>
+      <label class="check"><input type="checkbox" id="s-a" checked> 正解</label>
+      <label class="check"><input type="checkbox" id="s-e" checked> 解説</label>
+    </fieldset>
+
+    <label class="field">選択肢を読んだあと、正解を言うまでの間 <output id="s-think-out">5</output> 秒
+      <input id="s-think" type="range" min="0" max="20" step="1" value="5">
+    </label>
+
+    <label class="field">連続再生で次の問題に移るまでの間 <output id="s-gap-out">2</output> 秒
+      <input id="s-gap" type="range" min="0" max="10" step="1" value="2">
+    </label>
+
+    <label class="check standalone">
+      <input type="checkbox" id="s-shuffle"> 一覧をランダムな順で並べる
+    </label>
+
+    <fieldset class="field io">
+      <legend>問題データの持ち出し</legend>
+      <p class="hint">
+        アプリ内で追加・編集した問題は、この端末のブラウザにだけ保存されています。
+        他の端末でも使いたいときや、リポジトリの <code>data/questions.js</code> に反映したいときは、
+        書き出した内容を貼り付けてください。
+      </p>
+      <div class="controls">
+        <button id="btn-export" type="button" class="secondary-btn">書き出す</button>
+        <button id="btn-import" type="button" class="secondary-btn">読み込む</button>
+      </div>
+      <textarea id="io-box" rows="7" spellcheck="false" hidden></textarea>
+      <div id="io-actions" class="controls" hidden>
+        <button id="btn-copy" type="button" class="ghost-btn">コピー</button>
+        <button id="btn-import-apply" type="button" class="primary-btn" hidden>この内容を取り込む</button>
+      </div>
+      <p id="io-msg" class="hint"></p>
+    </fieldset>
+  </div>
+</div>
+
+<div id="speaking-bar" class="speaking-bar" hidden>
+  <span id="speaking-label">読み上げ中…</span>
+  <button id="bar-pause" class="bar-btn" type="button">一時停止</button>
+  <button id="bar-stop"  class="bar-btn" type="button">停止</button>
+</div>
+
+<script src="data/dict.js"></script>
+<script src="data/questions.js"></script>
+<script src="assets/speech.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>
