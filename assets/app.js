@@ -2,11 +2,13 @@
 (function () {
   "use strict";
 
-  var $  = function (id) { return document.getElementById(id); };
-  var QUESTIONS = window.QUESTIONS || [];
+  var $ = function (id) { return document.getElementById(id); };
+
+  var BUNDLED = window.QUESTIONS || [];   // data/questions.js に入っている問題
 
   var SETTINGS_KEY = "kankouji-settings-v1";
   var PROGRESS_KEY = "kankouji-progress-v1";
+  var EDITS_KEY    = "kankouji-edits-v1";
 
   /* ── 保存データ ───────────────────────────────────── */
   function load(key, fallback) {
@@ -16,35 +18,101 @@
     } catch (e) { return fallback; }
   }
   function save(key, value) {
-    try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {}
+    try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+    catch (e) { return false; }
   }
 
   var settings = Object.assign({
-    voiceURI: "",
-    rate: 1,
-    readQuestion: true,
-    readChoices: true,
-    readAnswer: true,
-    readExplanation: true,
-    thinkSec: 5,
-    gapSec: 2,
-    shuffle: false
+    voiceURI: "", rate: 1,
+    readQuestion: true, readChoices: true, readAnswer: true, readExplanation: true,
+    thinkSec: 5, gapSec: 2, shuffle: false
   }, load(SETTINGS_KEY, {}));
 
-  var progress = load(PROGRESS_KEY, {});   // { 問題ID: {result:"correct"|"wrong", at:時刻} }
+  var progress = load(PROGRESS_KEY, {});   // { 問題ID: {result, at} }
+
+  // アプリ内で加えた変更。edits は同梱問題の上書きと新規問題の両方を入れる。
+  var store = load(EDITS_KEY, { edits: {}, deleted: [] });
+  if (!store.edits) store.edits = {};
+  if (!store.deleted) store.deleted = [];
+
+  /* ── 問題一式の組み立て ───────────────────────────── */
+  var QUESTIONS = [];
+
+  function rebuild() {
+    var deleted = {};
+    store.deleted.forEach(function (id) { deleted[id] = true; });
+
+    var out = [], seen = {};
+    BUNDLED.forEach(function (q) {
+      if (deleted[q.id]) return;
+      seen[q.id] = true;
+      out.push(store.edits[q.id] ? Object.assign({}, q, store.edits[q.id]) : q);
+    });
+    // 同梱に無いものは、アプリ内で新しく作られた問題
+    Object.keys(store.edits).forEach(function (id) {
+      if (!seen[id] && !deleted[id]) out.push(store.edits[id]);
+    });
+    QUESTIONS = out;
+  }
+
+  function isCustom(id) {
+    return !BUNDLED.some(function (q) { return q.id === id; });
+  }
+  function isEdited(id) {
+    return Object.prototype.hasOwnProperty.call(store.edits, id);
+  }
+  function persistEdits() {
+    if (!save(EDITS_KEY, store)) {
+      alert("保存できませんでした。ブラウザの保存容量がいっぱいか、プライベートブラウズの可能性があります。");
+      return false;
+    }
+    rebuild();
+    return true;
+  }
+  function nextId() {
+    var n = 1;
+    while (QUESTIONS.some(function (q) { return q.id === "U-" + n; })) n++;
+    return "U-" + n;
+  }
 
   /* ── 状態 ─────────────────────────────────────────── */
   var visible = [];        // いま一覧に出ている問題
   var currentIndex = -1;   // visible の中での位置
   var continuous = false;  // 連続再生モードか
+  var editingId = null;    // 編集中の問題ID（新規なら null）
 
   /* ── 一覧 ─────────────────────────────────────────── */
   function categories() {
     var seen = {}, out = [];
     QUESTIONS.forEach(function (q) {
-      if (!seen[q.category]) { seen[q.category] = true; out.push(q.category); }
+      if (q.category && !seen[q.category]) { seen[q.category] = true; out.push(q.category); }
     });
     return out;
+  }
+
+  function refreshCategoryOptions() {
+    var sel = $("f-category");
+    var keep = sel.value;
+    sel.textContent = "";
+    var all = document.createElement("option");
+    all.value = ""; all.textContent = "すべて";
+    sel.appendChild(all);
+
+    var list = categories();
+    list.forEach(function (c) {
+      var opt = document.createElement("option");
+      opt.value = c; opt.textContent = c;
+      sel.appendChild(opt);
+    });
+    sel.value = (list.indexOf(keep) >= 0) ? keep : "";
+
+    var dl = $("cat-list");
+    dl.textContent = "";
+    list.forEach(function (c) {
+      var opt = document.createElement("option");
+      opt.value = c;
+      dl.appendChild(opt);
+    });
   }
 
   function computeVisible() {
@@ -89,6 +157,8 @@
       var cat = document.createElement("span");
       cat.className = "cat";
       cat.textContent = q.category + "  " + q.id;
+      if (isCustom(q.id)) cat.textContent += "  ＋自作";
+      else if (isEdited(q.id)) cat.textContent += "  ＊編集済";
       var txt = document.createElement("span");
       txt.className = "txt";
       txt.textContent = q.question;
@@ -104,7 +174,7 @@
     });
 
     $("empty").hidden = visible.length > 0;
-    $("btn-playall").disabled = visible.length === 0;
+    $("btn-playall").disabled = visible.length === 0 || !Speech.supported;
 
     var done = 0, right = 0;
     QUESTIONS.forEach(function (q) {
@@ -116,6 +186,21 @@
       "学習済 " + done + "問、正解 " + right + "問";
   }
 
+  /* ── 画面の切り替え ───────────────────────────────── */
+  function show(which) {
+    $("view-list").hidden   = which !== "list";
+    $("view-detail").hidden = which !== "detail";
+    $("view-edit").hidden   = which !== "edit";
+    window.scrollTo(0, 0);
+  }
+
+  function backToList() {
+    stopAll();
+    show("list");
+    refreshCategoryOptions();
+    renderList();
+  }
+
   /* ── 問題表示 ─────────────────────────────────────── */
   function current() { return visible[currentIndex]; }
 
@@ -125,9 +210,7 @@
     var q = current();
     if (!q) return;
 
-    $("view-list").hidden = true;
-    $("view-detail").hidden = false;
-    window.scrollTo(0, 0);
+    show("detail");
 
     $("q-meta").textContent = q.category + "  " + q.id +
       "  (" + (index + 1) + "/" + visible.length + ")";
@@ -147,6 +230,7 @@
     $("btn-reveal").hidden = false;
     $("btn-prev").disabled = index <= 0;
     $("btn-next").disabled = index >= visible.length - 1;
+    $("btn-speak").disabled = !Speech.supported;
 
     updateSpeechButtons();
     if (autoPlay) speakCurrent();
@@ -179,29 +263,28 @@
 
   /* ── 読み上げ ─────────────────────────────────────── */
   function buildSegments(q) {
+    var sp = q.speech || {};
     var segs = [];
     if (settings.readQuestion) {
-      segs.push({ segment: "q", text: q.question, gapAfter: 400 });
+      segs.push({ segment: "q", text: sp.question || q.question, gapAfter: 400 });
     }
     if (settings.readChoices) {
       q.choices.forEach(function (c, i) {
+        var text = (sp.choices && sp.choices[i]) || c;
         segs.push({
           segment: "c" + (i + 1),
-          text: (i + 1) + "番、" + c,
+          text: (i + 1) + "番、" + text,
           // 最後の選択肢のあとに「考える時間」を置く
           gapAfter: (i === q.choices.length - 1) ? settings.thinkSec * 1000 : 350
         });
       });
     }
     if (settings.readAnswer) {
-      segs.push({
-        segment: "a",
-        text: "正解は、" + q.answer + "番。" + q.choices[q.answer - 1],
-        gapAfter: 500
-      });
+      var ans = (sp.choices && sp.choices[q.answer - 1]) || q.choices[q.answer - 1];
+      segs.push({ segment: "a", text: "正解は、" + q.answer + "番。" + ans, gapAfter: 500 });
     }
     if (settings.readExplanation && q.explanation) {
-      segs.push({ segment: "e", text: "解説。" + q.explanation, gapAfter: 0 });
+      segs.push({ segment: "e", text: "解説。" + (sp.explanation || q.explanation), gapAfter: 0 });
     }
     return segs;
   }
@@ -299,6 +382,241 @@
     updateSpeechButtons();
   }
 
+  /* ── 問題の追加・編集 ─────────────────────────────── */
+  function openEditor(id) {
+    stopAll();
+    editingId = id || null;
+    var q = null;
+    if (id) {
+      for (var i = 0; i < QUESTIONS.length; i++) {
+        if (QUESTIONS[i].id === id) { q = QUESTIONS[i]; break; }
+      }
+    }
+
+    $("edit-title").textContent = q ? ("編集中  " + q.id) : "新しい問題";
+    $("e-category").value = q ? q.category : ($("f-category").value || "");
+    $("e-question").value = q ? q.question : "";
+    for (var n = 1; n <= 4; n++) {
+      $("e-c" + n).value = q && q.choices[n - 1] ? q.choices[n - 1] : "";
+    }
+    var radios = document.getElementsByName("e-answer");
+    for (var r = 0; r < radios.length; r++) {
+      radios[r].checked = !!q && Number(radios[r].value) === q.answer;
+    }
+    $("e-explanation").value = (q && q.explanation) || "";
+
+    $("edit-error").hidden = true;
+    $("btn-edit-delete").hidden = !q;
+    $("btn-edit-speak").disabled = !Speech.supported;
+
+    if (!q) {
+      $("edit-note").textContent = "保存すると一覧の最後に追加されます。";
+    } else if (isCustom(id)) {
+      $("edit-note").textContent = "アプリ内で作った問題です。削除すると元に戻せません。";
+    } else {
+      $("edit-note").textContent =
+        "同梱の問題です。削除しても data/questions.js からは消えず、この端末で非表示になるだけです。" +
+        (isEdited(id) ? "（変更済み）" : "");
+    }
+
+    show("edit");
+  }
+
+  function readForm() {
+    var choices = [];
+    for (var n = 1; n <= 4; n++) choices.push($("e-c" + n).value.trim());
+    var answer = 0;
+    var radios = document.getElementsByName("e-answer");
+    for (var r = 0; r < radios.length; r++) if (radios[r].checked) answer = Number(radios[r].value);
+
+    return {
+      category: $("e-category").value.trim(),
+      question: $("e-question").value.trim(),
+      choices: choices,
+      answer: answer,
+      explanation: $("e-explanation").value.trim()
+    };
+  }
+
+  function validate(form) {
+    if (!form.category) return "分野を入れてください。";
+    if (!form.question) return "問題文を入れてください。";
+    for (var i = 0; i < 4; i++) {
+      if (!form.choices[i]) return "選択肢 " + (i + 1) + " が空です。4つとも埋めてください。";
+    }
+    if (!form.answer) return "正解の選択肢を選んでください。";
+    return null;
+  }
+
+  function saveEdit(e) {
+    if (e) e.preventDefault();
+    var form = readForm();
+    var problem = validate(form);
+    if (problem) {
+      $("edit-error").textContent = problem;
+      $("edit-error").hidden = false;
+      $("edit-error").scrollIntoView({ block: "nearest", behavior: "smooth" });
+      return;
+    }
+
+    var id = editingId || nextId();
+    var record = {
+      id: id,
+      category: form.category,
+      question: form.question,
+      choices: form.choices,
+      answer: form.answer
+    };
+    if (form.explanation) record.explanation = form.explanation;
+
+    store.edits[id] = record;
+    // 消したあとに同じIDで作り直した場合に備えて、削除リストから外す
+    store.deleted = store.deleted.filter(function (d) { return d !== id; });
+    if (!persistEdits()) return;
+
+    editingId = null;
+    backToList();
+  }
+
+  function deleteEdit() {
+    if (!editingId) return;
+    var custom = isCustom(editingId);
+    var msg = custom
+      ? "この問題を削除します。元に戻せません。よろしいですか？"
+      : "この問題をこの端末で非表示にします。よろしいですか？";
+    if (!confirm(msg)) return;
+
+    delete store.edits[editingId];
+    if (!custom && store.deleted.indexOf(editingId) < 0) store.deleted.push(editingId);
+    delete progress[editingId];
+    save(PROGRESS_KEY, progress);
+    if (!persistEdits()) return;
+
+    editingId = null;
+    backToList();
+  }
+
+  // 保存する前に、入力中の内容の読み上げを確かめる
+  function tryReading() {
+    var form = readForm();
+    var segs = [];
+    if (form.question) segs.push({ segment: "q", text: form.question, gapAfter: 300 });
+    form.choices.forEach(function (c, i) {
+      if (c) segs.push({ segment: "c" + (i + 1), text: (i + 1) + "番、" + c, gapAfter: 250 });
+    });
+    if (form.explanation) segs.push({ segment: "e", text: "解説。" + form.explanation, gapAfter: 0 });
+    if (!segs.length) {
+      $("edit-error").textContent = "読み上げる内容がありません。";
+      $("edit-error").hidden = false;
+      return;
+    }
+    $("edit-error").hidden = true;
+    Speech.play(segs, {
+      rate: settings.rate,
+      voiceURI: settings.voiceURI,
+      onSegment: function () { $("speaking-label").textContent = "入力中の内容を読み上げ中"; },
+      onDone: updateSpeechButtons
+    });
+    updateSpeechButtons();
+  }
+
+  /* ── 書き出し・読み込み ───────────────────────────── */
+  var ioMode = null;   // "export" か "import"
+
+  function exportData() {
+    ioMode = "export";
+    var text = "window.QUESTIONS = " + JSON.stringify(QUESTIONS, null, 2) + ";\n";
+    $("io-box").value = text;
+    $("io-box").hidden = false;
+    $("io-actions").hidden = false;
+    $("btn-import-apply").hidden = true;
+    $("io-msg").textContent =
+      "全 " + QUESTIONS.length + "問です。data/questions.js の中身をこれで置き換えると、" +
+      "どの端末でも同じ問題が使えるようになります。";
+    $("io-box").focus();
+    $("io-box").select();
+  }
+
+  function beginImport() {
+    ioMode = "import";
+    $("io-box").value = "";
+    $("io-box").hidden = false;
+    $("io-actions").hidden = false;
+    $("btn-import-apply").hidden = false;
+    $("io-msg").textContent =
+      "書き出した内容をここに貼り付けて、「この内容を取り込む」を押してください。";
+    $("io-box").focus();
+  }
+
+  function parseImport(text) {
+    var t = text.trim();
+    if (!t) throw new Error("内容が空です。");
+    // "window.QUESTIONS = [ … ];" の形でも、配列だけでも受け付ける
+    t = t.replace(/^\s*(?:window\s*\.\s*)?QUESTIONS\s*=\s*/, "").replace(/;\s*$/, "");
+    var data = JSON.parse(t);
+    if (!Array.isArray(data)) throw new Error("問題の配列になっていません。");
+    if (!data.length) throw new Error("問題が1問も入っていません。");
+
+    data.forEach(function (q, i) {
+      var where = (i + 1) + "問目";
+      if (!q || typeof q !== "object") throw new Error(where + "が問題の形になっていません。");
+      if (!q.id) throw new Error(where + "に id がありません。");
+      if (!q.question) throw new Error(where + "(" + q.id + ") に問題文がありません。");
+      if (!Array.isArray(q.choices) || q.choices.length !== 4) {
+        throw new Error(where + "(" + q.id + ") の選択肢が4つではありません。");
+      }
+      if (!(q.answer >= 1 && q.answer <= 4)) {
+        throw new Error(where + "(" + q.id + ") の answer が 1〜4 ではありません。");
+      }
+      if (!q.category) q.category = "その他";
+    });
+    return data;
+  }
+
+  function applyImport() {
+    var data;
+    try {
+      data = parseImport($("io-box").value);
+    } catch (err) {
+      $("io-msg").textContent = "取り込めませんでした: " + err.message;
+      return;
+    }
+    if (!confirm("いま表示されている問題を、貼り付けた " + data.length + "問に置き換えます。よろしいですか？")) return;
+
+    store = { edits: {}, deleted: [] };
+    data.forEach(function (q) { store.edits[q.id] = q; });
+    // 貼り付けに含まれない同梱問題は隠す
+    BUNDLED.forEach(function (q) {
+      if (!store.edits[q.id]) store.deleted.push(q.id);
+    });
+    if (!persistEdits()) return;
+
+    $("io-msg").textContent = data.length + "問を取り込みました。";
+    $("io-box").hidden = true;
+    $("io-actions").hidden = true;
+    refreshCategoryOptions();
+    renderList();
+  }
+
+  function copyIo() {
+    var box = $("io-box");
+    box.select();
+    box.setSelectionRange(0, box.value.length);
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) {}
+    if (ok) {
+      $("io-msg").textContent = "コピーしました。";
+    } else if (navigator.clipboard) {
+      navigator.clipboard.writeText(box.value).then(function () {
+        $("io-msg").textContent = "コピーしました。";
+      }, function () {
+        $("io-msg").textContent = "コピーできませんでした。手動で選択してコピーしてください。";
+      });
+    } else {
+      $("io-msg").textContent = "コピーできませんでした。手動で選択してコピーしてください。";
+    }
+  }
+
   /* ── 設定画面 ─────────────────────────────────────── */
   function openSettings()  { $("settings-backdrop").hidden = false; }
   function closeSettings() { $("settings-backdrop").hidden = true; }
@@ -352,6 +670,11 @@
       settings.voiceURI = this.value;
       save(SETTINGS_KEY, settings);
     });
+
+    $("btn-export").addEventListener("click", exportData);
+    $("btn-import").addEventListener("click", beginImport);
+    $("btn-copy").addEventListener("click", copyIo);
+    $("btn-import-apply").addEventListener("click", applyImport);
   }
 
   function fillVoices(list) {
@@ -381,23 +704,18 @@
 
   /* ── 起動 ─────────────────────────────────────────── */
   function init() {
-    if (!QUESTIONS.length) {
+    rebuild();
+    if (!QUESTIONS.length && !BUNDLED.length) {
       $("summary-text").textContent = "問題データが読み込めませんでした。";
-      return;
     }
 
-    var sel = $("f-category");
-    categories().forEach(function (c) {
-      var opt = document.createElement("option");
-      opt.value = c; opt.textContent = c;
-      sel.appendChild(opt);
-    });
+    refreshCategoryOptions();
 
     $("f-category").addEventListener("change", renderList);
     $("f-status").addEventListener("change", renderList);
 
     $("btn-reset").addEventListener("click", function () {
-      if (!confirm("正誤の記録をすべて消します。よろしいですか？")) return;
+      if (!confirm("正誤の記録をすべて消します。追加した問題は消えません。よろしいですか？")) return;
       progress = {};
       save(PROGRESS_KEY, progress);
       renderList();
@@ -409,13 +727,17 @@
       openQuestion(0, true);
     });
 
-    $("btn-back").addEventListener("click", function () {
-      stopAll();
-      $("view-detail").hidden = true;
-      $("view-list").hidden = false;
-      renderList();
+    $("btn-add").addEventListener("click", function () { openEditor(null); });
+    $("btn-edit").addEventListener("click", function () {
+      var q = current();
+      if (q) openEditor(q.id);
     });
+    $("btn-edit-cancel").addEventListener("click", backToList);
+    $("edit-form").addEventListener("submit", saveEdit);
+    $("btn-edit-delete").addEventListener("click", deleteEdit);
+    $("btn-edit-speak").addEventListener("click", tryReading);
 
+    $("btn-back").addEventListener("click", backToList);
     $("btn-speak").addEventListener("click", function () { continuous = false; speakCurrent(); });
     $("btn-pause").addEventListener("click", togglePause);
     $("btn-stop").addEventListener("click", stopAll);

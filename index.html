@@ -45,6 +45,8 @@
 
   <ul id="qlist" class="qlist"></ul>
   <p id="empty" class="empty" hidden>条件に合う問題がありません。</p>
+
+  <button id="btn-add" class="secondary-btn wide add-btn" type="button">＋ 問題を追加する</button>
 </main>
 
 <!-- ══ 問題 ══ -->
@@ -52,6 +54,7 @@
   <div class="detail-head">
     <button id="btn-back" class="link-btn" type="button">← 一覧へ</button>
     <span id="q-meta" class="meta"></span>
+    <button id="btn-edit" class="link-btn" type="button">編集</button>
   </div>
 
   <article class="card">
@@ -84,6 +87,61 @@
     <button id="btn-prev" class="ghost-btn" type="button">← 前の問題</button>
     <button id="btn-next" class="ghost-btn" type="button">次の問題 →</button>
   </div>
+</main>
+
+<!-- ══ 問題の追加・編集 ══ -->
+<main id="view-edit" hidden>
+  <div class="detail-head">
+    <button id="btn-edit-cancel" class="link-btn" type="button">← 戻る</button>
+    <span id="edit-title" class="meta"></span>
+  </div>
+
+  <form id="edit-form" class="card" novalidate>
+    <label class="field">分野
+      <input id="e-category" list="cat-list" maxlength="30" placeholder="例: 空調設備">
+      <datalist id="cat-list"></datalist>
+    </label>
+
+    <label class="field">問題文
+      <textarea id="e-question" rows="3" placeholder="〜に関する記述のうち、適当でないものはどれか。"></textarea>
+    </label>
+
+    <fieldset class="field">
+      <legend>選択肢と正解</legend>
+      <p class="hint">左の丸を押して、正解の選択肢を選んでください。</p>
+      <div class="choice-row">
+        <label class="pick"><input type="radio" name="e-answer" value="1"><span>1</span></label>
+        <textarea id="e-c1" rows="2"></textarea>
+      </div>
+      <div class="choice-row">
+        <label class="pick"><input type="radio" name="e-answer" value="2"><span>2</span></label>
+        <textarea id="e-c2" rows="2"></textarea>
+      </div>
+      <div class="choice-row">
+        <label class="pick"><input type="radio" name="e-answer" value="3"><span>3</span></label>
+        <textarea id="e-c3" rows="2"></textarea>
+      </div>
+      <div class="choice-row">
+        <label class="pick"><input type="radio" name="e-answer" value="4"><span>4</span></label>
+        <textarea id="e-c4" rows="2"></textarea>
+      </div>
+    </fieldset>
+
+    <label class="field">解説（任意）
+      <textarea id="e-explanation" rows="3"></textarea>
+    </label>
+
+    <p id="edit-error" class="warn" hidden></p>
+
+    <div class="controls">
+      <button type="submit" class="primary-btn">保存する</button>
+      <button type="button" id="btn-edit-speak" class="ghost-btn">読みを試す</button>
+    </div>
+    <div class="controls">
+      <button type="button" id="btn-edit-delete" class="ghost-btn wide danger">この問題を削除</button>
+    </div>
+    <p id="edit-note" class="hint"></p>
+  </form>
 </main>
 
 <!-- ══ 設定 ══ -->
@@ -124,6 +182,25 @@
     <label class="check standalone">
       <input type="checkbox" id="s-shuffle"> 一覧をランダムな順で並べる
     </label>
+
+    <fieldset class="field io">
+      <legend>問題データの持ち出し</legend>
+      <p class="hint">
+        アプリ内で追加・編集した問題は、この端末のブラウザにだけ保存されています。
+        他の端末でも使いたいときや、リポジトリの <code>data/questions.js</code> に反映したいときは、
+        書き出した内容を貼り付けてください。
+      </p>
+      <div class="controls">
+        <button id="btn-export" type="button" class="secondary-btn">書き出す</button>
+        <button id="btn-import" type="button" class="secondary-btn">読み込む</button>
+      </div>
+      <textarea id="io-box" rows="7" spellcheck="false" hidden></textarea>
+      <div id="io-actions" class="controls" hidden>
+        <button id="btn-copy" type="button" class="ghost-btn">コピー</button>
+        <button id="btn-import-apply" type="button" class="primary-btn" hidden>この内容を取り込む</button>
+      </div>
+      <p id="io-msg" class="hint"></p>
+    </fieldset>
   </div>
 </div>
 
